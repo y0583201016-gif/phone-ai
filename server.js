@@ -2,66 +2,106 @@
 const express = require("express");
 
 const app = express();
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-app.get("/", async (req, res) => {
+app.all("/", async (req, res) => {
+  const sendText = (text) => {
+    res.set("Content-Type", "text/plain; charset=utf-8");
+    return res.status(200).send(text);
+  };
+
   try {
-    // בדיקת סיסמת הגישה
+    const data = { ...req.query, ...(req.body || {}) };
+
+    // בדיקת הרשאה
     const token = process.env.YEMOT_TOKEN;
-    if (!token || req.query.token !== token) {
-      return res.send("אין הרשאת גישה");
+
+    if (!token || String(data.token || "") !== token) {
+      return sendText("אין הרשאת גישה");
     }
 
-    const question = String(
-      req.query.QUESTION || req.query.question || ""
-    ).trim();
+    // קבלת השאלה המתומללת מימות המשיח
+    const question = String(data.CCC || "").trim();
 
     if (!question) {
-      return res.send("לא התקבלה שאלה");
+      return sendText("לא התקבלה שאלה");
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.send("חסר מפתח API");
+    // מפתחות Gemini
+    const keys = (
+      process.env.GEMINI_API_KEYS ||
+      process.env.GEMINI_API_KEY ||
+      ""
+    )
+      .split(/[,\n;]+/)
+      .map(key => key.trim())
+      .filter(Boolean);
+
+    if (keys.length === 0) {
+      console.error("Missing Gemini API key");
+      return sendText("חסר מפתח API");
     }
 
-    const url =
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
+    // בחירת מודל
+    const model = (
+      process.env.TEXT_MODEL || "gemini-2.5-flash"
+    ).replace(/^models\//, "");
 
-    const response = await fetch(url + "?key=" + encodeURIComponent(apiKey), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{
-          parts: [{
-            text: "ענה בעברית ברורה, בנימוס ובקיצור. השאלה: " + question
-          }]
-        }],
-        generationConfig: {
-          maxOutputTokens: 350
-        }
-      })
-    });
+    const prompt =
+      "ענה בעברית ברורה, בנימוס ובקיצור. " +
+      "התייחס לשאלה הבאה: " + question;
 
-    const result = await response.json();
+    let answer = "";
 
-    if (!response.ok) {
-      console.error(result);
-      return res.send("אירעה תקלה בקבלת התשובה");
+    // ניסיון עם המפתחות לפי הסדר
+    for (const key of keys) {
+      const url =
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(model) +
+        ":generateContent?key=" +
+        encodeURIComponent(key);
+
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          contents: [{
+            parts: [{ text: prompt }]
+          }],
+          generationConfig: {
+            maxOutputTokens: 350,
+            temperature: 0.5
+          }
+        })
+      });
+
+      const result = await response.json();
+
+      if (response.ok) {
+        answer = result.candidates?.[0]?.content?.parts
+          ?.map(part => part.text || "")
+          .join("")
+          .trim() || "";
+
+        if (answer) break;
+      } else {
+        console.error("Gemini request failed:", result);
+      }
     }
 
-    const answer = result.candidates?.[0]?.content?.parts
-      ?.map(part => part.text || "")
-      .join("");
+    if (!answer) {
+      return sendText("לא הצלחתי לקבל תשובה כרגע. נסה שוב.");
+    }
 
-    res.type("text/plain").send(
-      answer || "לא הצלחתי ליצור תשובה"
-    );
+    return sendText(answer);
 
   } catch (error) {
-    console.error(error);
-    res.send("אירעה שגיאה. נסה שוב");
+    console.error("Server error:", error);
+    return sendText("אירעה שגיאה. נסה שוב.");
   }
 });
 
@@ -70,6 +110,8 @@ app.get("/health", (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
+
 app.listen(PORT, () => {
-  console.log("Server is running");
+  console.log("Server is running on port " + PORT);
 });
+
