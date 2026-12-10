@@ -23,7 +23,8 @@ app.all("/", async (req, res) => {
     }
 
     // קבלת השאלה המתומללת מימות המשיח
-    const question = String(data.CCC || "").trim();
+        console.log("Received fields:", Object.keys(data));
+    const question = String(data.CCC || data.QUESTION || data.question || data.text || "").trim();
 
     if (!question) {
       return sendText("לא התקבלה שאלה");
